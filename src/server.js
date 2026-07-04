@@ -4,9 +4,12 @@ const express = require('express');
 const browserManager = require('./browserManager');
 const { renderXmlToSvg, BpmnRenderError } = require('./render');
 const { jsonModelToXml } = require('./pipeline');
+const { DOMParser } = require('@xmldom/xmldom');
+
 
 //jpeg convertor
 const sharp = require('sharp');
+const { extractSelectedElements } = require('../utils');
 
 const app = express();
 
@@ -100,5 +103,89 @@ start().catch((err) => {
   console.error('Failed to start service:', err);
   process.exit(1);
 });
+
+app.post('/find', async (req, res) => {
+  try {
+    const parsed = req.body;
+    if (!parsed || typeof parsed !== "object") {
+      return res.status(400).json({ error: "Request body must be a JSON object." });
+    }
+
+    const { startPoint, endPoint } = req.query;
+    if (typeof startPoint !== "string" || typeof endPoint !== "string") {
+      return res.status(400).json({ error: "startPoint and endPoint query parameters are required." });
+    }
+
+    const parsePoint = (str) => {
+      const parts = str.split(",").map(Number);
+      if (parts.length !== 2 || parts.some(Number.isNaN)) return null;
+      return { x: parts[0], y: parts[1] };
+    };
+
+    const p1 = parsePoint(startPoint);
+    const p2 = parsePoint(endPoint);
+    if (!p1 || !p2) {
+      return res.status(400).json({ error: "startPoint and endPoint must be in 'x,y' numeric format." });
+    }
+
+    const finalXml = await jsonModelToXml(parsed);
+    const parser = new DOMParser();
+    const xmlDoc = parser.parseFromString(finalXml, "text/xml");
+
+    const minX = Math.min(p1.x, p2.x);
+    const maxX = Math.max(p1.x, p2.x);
+    const minY = Math.min(p1.y, p2.y);
+    const maxY = Math.max(p1.y, p2.y);
+
+    // ---- Shapes ----
+    const shapes = Array.from(xmlDoc.getElementsByTagName("bpmndi:BPMNShape"));
+    const selectedIds = new Set();
+
+    shapes.forEach(shape => {
+      const boundsList = shape.getElementsByTagName("dc:Bounds");
+      if (!boundsList.length) return;
+      const bounds = boundsList[0];
+
+      const x = parseFloat(bounds.getAttribute("x"));
+      const y = parseFloat(bounds.getAttribute("y"));
+      const width = parseFloat(bounds.getAttribute("width"));
+      const height = parseFloat(bounds.getAttribute("height"));
+
+      const isInside = x >= minX && (x + width) <= maxX && y >= minY && (y + height) <= maxY;
+
+      if (isInside) {
+        selectedIds.add(shape.getAttribute("bpmnElement"));
+      }
+    });
+
+    // ---- Edges ----
+    const edges = Array.from(xmlDoc.getElementsByTagName("bpmndi:BPMNEdge"));
+    const pointInBox = (x, y) => x >= minX && x <= maxX && y >= minY && y <= maxY;
+
+    edges.forEach(edge => {
+      const waypointNodes = Array.from(edge.getElementsByTagName("di:waypoint"));
+      if (!waypointNodes.length) return;
+
+      const waypoints = waypointNodes.map(wp => ({
+        x: parseFloat(wp.getAttribute("x")),
+        y: parseFloat(wp.getAttribute("y")),
+      }));
+
+      const touchesBox = waypoints.some(wp => pointInBox(wp.x, wp.y));
+      if (touchesBox) {
+        selectedIds.add(edge.getAttribute("bpmnElement"));
+      }
+    });
+
+    // ---- Map ids back to original JSON model ----
+    const { result, notFound } = extractSelectedElements(parsed, selectedIds);
+
+    return res.json(result);
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: "Internal server error." });
+  }
+});
+
 
 module.exports = app;

@@ -430,4 +430,74 @@ function restoreFlows(xmlString, json) {
     return xml;
 }
 
-module.exports = { jsonToBpmnXml, layoutProcess, restoreFlows };
+/**
+ * Builds a lookup: elementId -> { listName, item }
+ * so we can find where any id lives in the JSON model.
+ */
+function buildElementIndex(jsonModel) {
+  const index = new Map();
+
+  const listNames = [
+    "pools",
+    "lanes",
+    "nodes",
+    "sequenceFlows",
+    "messageFlows",
+    "dataObjects",
+    "dataStores",
+    "dataAssociations",
+  ];
+
+  listNames.forEach(listName => {
+    const list = jsonModel[listName];
+    if (!Array.isArray(list)) return;
+
+    list.forEach(item => {
+      if (item && item.id) {
+        index.set(item.id, { listName, item });
+      }
+    });
+  });
+
+  return index;
+}
+
+/**
+ * Given the full JSON model and a set of selected element ids,
+ * returns a JSON object with the same shape, containing only
+ * the selected elements (plus pools/lanes if referenced).
+ */
+function extractSelectedElements(jsonModel, selectedIds) {
+  const index = buildElementIndex(jsonModel);
+  const idSet = new Set(selectedIds);
+
+  const result = {
+    pools: [],
+    lanes: [],
+    nodes: [],
+    sequenceFlows: [],
+    messageFlows: [],
+    dataObjects: [],
+    dataStores: [],
+    dataAssociations: [],
+  };
+
+  const notFound = [];
+
+  idSet.forEach(id => {
+    const entry = index.get(id);
+    if (!entry) {
+      notFound.push(id);
+      return;
+    }
+    result[entry.listName].push(id);
+  });
+
+  return { result, notFound };
+}
+
+
+
+module.exports = { jsonToBpmnXml, layoutProcess, restoreFlows,extractSelectedElements };
+
+

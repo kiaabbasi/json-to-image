@@ -9,6 +9,7 @@
     "dev": "node --watch src/server.js"
   },
   "dependencies": {
+    "@xmldom/xmldom": "^0.9.10",
     "bpmn-js": "^18.19.0",
     "express": "^5.2.1",
     "puppeteer": "^25.2.1",
