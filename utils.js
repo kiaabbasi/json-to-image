@@ -435,31 +435,31 @@ function restoreFlows(xmlString, json) {
  * so we can find where any id lives in the JSON model.
  */
 function buildElementIndex(jsonModel) {
-  const index = new Map();
+    const index = new Map();
 
-  const listNames = [
-    "pools",
-    "lanes",
-    "nodes",
-    "sequenceFlows",
-    "messageFlows",
-    "dataObjects",
-    "dataStores",
-    "dataAssociations",
-  ];
+    const listNames = [
+        "pools",
+        "lanes",
+        "nodes",
+        "sequenceFlows",
+        "messageFlows",
+        "dataObjects",
+        "dataStores",
+        "dataAssociations",
+    ];
 
-  listNames.forEach(listName => {
-    const list = jsonModel[listName];
-    if (!Array.isArray(list)) return;
+    listNames.forEach(listName => {
+        const list = jsonModel[listName];
+        if (!Array.isArray(list)) return;
 
-    list.forEach(item => {
-      if (item && item.id) {
-        index.set(item.id, { listName, item });
-      }
+        list.forEach(item => {
+            if (item && item.id) {
+                index.set(item.id, { listName, item });
+            }
+        });
     });
-  });
 
-  return index;
+    return index;
 }
 
 /**
@@ -468,51 +468,51 @@ function buildElementIndex(jsonModel) {
  * the selected elements (plus pools/lanes if referenced).
  */
 function extractSelectedElements(jsonModel, selectedIds) {
-  const index = buildElementIndex(jsonModel);
-  const idSet = new Set(selectedIds);
+    const index = buildElementIndex(jsonModel);
+    const idSet = new Set(selectedIds);
 
-  const result = {
-    pools: [],
-    lanes: [],
-    nodes: [],
-    sequenceFlows: [],
-    messageFlows: [],
-    dataObjects: [],
-    dataStores: [],
-    dataAssociations: [],
-  };
+    const result = {
+        pools: [],
+        lanes: [],
+        nodes: [],
+        sequenceFlows: [],
+        messageFlows: [],
+        dataObjects: [],
+        dataStores: [],
+        dataAssociations: [],
+    };
 
-  const notFound = [];
+    const notFound = [];
 
-  idSet.forEach(id => {
-    const entry = index.get(id);
-    if (!entry) {
-      notFound.push(id);
-      return;
-    }
-    result[entry.listName].push(id);
-  });
+    idSet.forEach(id => {
+        const entry = index.get(id);
+        if (!entry) {
+            notFound.push(id);
+            return;
+        }
+        result[entry.listName].push(id);
+    });
 
-  return { result, notFound };
+    return { result, notFound };
 }
 const ALLOWED_NODE_TYPES = [
     // ─── Events ─────────────────────────────────────
     "startEvent",
     "endEvent",
- 
+
     "intermediateThrowEvent",
     "intermediateCatchEvent",
- 
+
     "messageIntermediateThrowEvent",
     "messageIntermediateCatchEvent",
- 
+
     "timerIntermediateCatchEvent",
     "errorIntermediateThrowEvent",
     "signalIntermediateThrowEvent",
     "signalIntermediateCatchEvent",
- 
+
     "boundaryEvent",
- 
+
     // ─── Tasks ───────────────────────────────────────
     "task",
     "userTask",
@@ -522,14 +522,14 @@ const ALLOWED_NODE_TYPES = [
     "sendTask",
     "receiveTask",
     "businessRuleTask",
- 
+
     // ─── Subprocess / Activities ────────────────────
     "subProcess",
     "callActivity",
- 
+
     "transaction",
     "adHocSubProcess",
- 
+
     // ─── Gateways ────────────────────────────────────
     "exclusiveGateway",
     "parallelGateway",
@@ -537,15 +537,37 @@ const ALLOWED_NODE_TYPES = [
     "eventBasedGateway",
     "complexGateway",
 ];
- 
+
 const ALLOWED_DATA_OBJECT_TYPES = [
     "dataObjectReference",
     "dataStoreReference"
 ];
- 
+const REQUIRED_KEYS = [
+    "pools",
+    "lanes",
+    "nodes",
+    "sequenceFlows",
+    "messageFlows",
+    "dataObjects",
+    "dataStores",
+    "dataAssociations",
+];
 function validateBpmnJson(model) {
     const errors = [];
+    const modelKeys = Object.keys(model ?? {});
 
+    REQUIRED_KEYS.forEach(key => {
+        if (!(key in model)) {
+            errors.push({ rule: "MISSING_KEY", message: `Missing required key "${key}"`, path: key });
+        } else if (!Array.isArray(model[key])) {
+            errors.push({ rule: "INVALID_KEY_TYPE", message: `"${key}" must be an array`, path: key });
+        }
+    });
+
+    const extraKeys = modelKeys.filter(k => !REQUIRED_KEYS.includes(k));
+    extraKeys.forEach(key => {
+        errors.push({ rule: "UNEXPECTED_KEY", message: `Unexpected key "${key}" is not allowed`, path: key });
+    });
     /* 1. Pool validation — exactly one pool, period. */
     if (!Array.isArray(model.pools) || model.pools.length !== 1) {
         errors.push({ rule: "POOLS_REQUIRED", message: "Exactly one pool is required", path: "pools" });
@@ -661,4 +683,4 @@ function validateBpmnJson(model) {
 
 
 
-module.exports = { jsonToBpmnXml, layoutProcess, restoreFlows,extractSelectedElements , validateBpmnJson };
+module.exports = { jsonToBpmnXml, layoutProcess, restoreFlows, extractSelectedElements, validateBpmnJson };
