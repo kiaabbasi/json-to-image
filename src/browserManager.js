@@ -98,5 +98,5 @@ class BrowserManager {
 
 module.exports = new BrowserManager({
   maxConcurrentPages: Number(process.env.BPMN_SVG_MAX_PAGES || 4),
-  executablePath: process.env.BPMN_SVG_CHROME_PATH || "opt/google/chrome/google-chrome"
+  executablePath: process.env.BPMN_SVG_CHROME_PATH || "/opt/google/chrome/google-chrome"
 });
