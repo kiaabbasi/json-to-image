@@ -17,6 +17,7 @@ const app = express();
 app.use(express.json({ limit: '10mb' }));
 
 const PORT = Number(process.env.PORT || 4000);
+const HOST = process.env.HOST || '127.0.0.1';
 
 /**
  * Shared error responder. Logs the full error to the console and sends a
@@ -95,8 +96,8 @@ async function start() {
   // real conversion isn't slow.
   await browserManager.launch();
 
-  server = app.listen(PORT, () => {
-    console.log(`bpmn-svg-service listening on :${PORT}`);
+  server = app.listen(PORT, HOST, () => {
+    console.log(`bpmn-svg-service listening on ${HOST}:${PORT}`);
   });
 }
 

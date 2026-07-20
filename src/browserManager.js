@@ -13,10 +13,11 @@ const puppeteer = require('puppeteer');
  *   conversions never share BpmnJS state or collide with each other.
  */
 class BrowserManager {
-  constructor({ maxConcurrentPages = 4 } = {}) {
+  constructor({ maxConcurrentPages = 4 ,executablePath = null} = {}) {
     this.browser = null;
     this.launching = null;
     this.maxConcurrentPages = maxConcurrentPages;
+    this.executablePath = executablePath;
 
     // Simple counting semaphore so we don't open unbounded tabs under load.
     this._active = 0;
@@ -28,7 +29,7 @@ class BrowserManager {
     if (this.launching) return this.launching;
 
     this.launching = puppeteer.launch({
-      executablePath : "/opt/google/chrome/google-chrome",
+      executablePath: this.executablePath,
       headless: 'new',
       args: [
         '--no-sandbox',
@@ -96,5 +97,6 @@ class BrowserManager {
 }
 
 module.exports = new BrowserManager({
-  maxConcurrentPages: Number(process.env.BPMN_SVG_MAX_PAGES || 4)
+  maxConcurrentPages: Number(process.env.BPMN_SVG_MAX_PAGES || 4),
+  executablePath: process.env.BPMN_SVG_CHROME_PATH || "opt/google/chrome/google-chrome"
 });
