@@ -40,7 +40,7 @@ install on the system instead, see [Using a system Chrome](#using-a-system-chrom
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `PORT` | No | `4000` | Port the HTTP server listens on. |
-| `HOST` | No | `0.0.0.0` | Host/interface the server binds to. |
+| `HOST` | No | `127.0.0.1` | Host/interface the server binds to. |
 | `BPMN_SVG_MAX_PAGES` | No | `4` | Max number of concurrent Chromium tabs (pages) used to render diagrams in parallel. Chrome setting. |
 | `BPMN_SVG_CHROME_PATH` | No | *(unset — uses Puppeteer's bundled Chromium)* | Path to a system Chrome/Chromium executable. Chrome setting. |
 
