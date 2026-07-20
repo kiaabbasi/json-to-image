@@ -3,7 +3,7 @@
 const express = require('express');
 const browserManager = require('./browserManager');
 const { renderXmlToSvg, BpmnRenderError } = require('./render');
-const { jsonModelToXml } = require('./pipeline');
+const { jsonModelToXml, ValidationError } = require('./pipeline');
 const { DOMParser } = require('@xmldom/xmldom');
 
 
@@ -19,17 +19,34 @@ app.use(express.json({ limit: '10mb' }));
 const PORT = Number(process.env.PORT || 4000);
 
 /**
+ * Shared error responder. Logs the full error to the console and sends a
+ * JSON body that always includes err.message, so failures are visible both
+ * server-side and to the client — instead of a generic "Internal server
+ * error." string that hides what actually went wrong.
+ */
+function handleError(res, err) {
+  console.error(err);
+
+  if (err instanceof ValidationError) {
+    return res.status(400).json({ error: err.message, errors: err.errors });
+  }
+
+  const status = err instanceof BpmnRenderError ? 422 : 500;
+  return res.status(status).json({ error: err.message || 'Internal server error.' });
+}
+
+/**
  * POST /convert
  * body: JSON BPMN model (same shape your frontend currently parses with
  *       JSON.parse(jsonText) before calling jsonToBpmnXml)
  * returns: 200, Content-Type: image/svg+xml, raw SVG markup
  *
- * On failure, returns JSON: { error: string }
+ * On failure, returns JSON: { error: string, errors?: object[] }
  */
 app.post('/convert', async (req, res) => {
   const parsed = req.body;
   const format = (req.query.format || 'svg').toLowerCase();
-
+  
   if (!['svg', 'jpeg', 'jpg'].includes(format)) {
     return res.status(400).json({
       error: 'format must be one of: svg, jpeg'
@@ -64,13 +81,7 @@ app.post('/convert', async (req, res) => {
     return res.send(jpegBuffer);
 
   } catch (err) {
-    console.error(err);
-
-    const status = err instanceof BpmnRenderError ? 422 : 500;
-
-    return res.status(status).json({
-      error: err.message
-    });
+    return handleError(res, err);
   }
 });
 app.get('/health', (req, res) => {
@@ -182,8 +193,7 @@ app.post('/find', async (req, res) => {
 
     return res.json(result);
   } catch (err) {
-    console.error(err);
-    return res.status(500).json({ error: "Internal server error." });
+    return handleError(res, err);
   }
 });
 
