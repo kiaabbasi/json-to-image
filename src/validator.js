@@ -188,6 +188,34 @@ function validateBpmnJson(model) {
     const reachableFromStart = bfsReachable(startIds, forward);
     const canReachEnd = bfsReachable(endIds, backward);
 
+    /* 5c. Dead-ended start/end events — explicit, targeted checks.
+           A start event with zero outgoing edges is technically its own
+           BFS seed, so 5b alone won't flag it under UNREACHABLE_FROM_START;
+           it would only surface indirectly as CANNOT_REACH_END, which
+           doesn't say WHY. Same story for an end event with no incoming
+           edge — it would only surface as UNREACHABLE_FROM_START with no
+           indication the real problem is "nothing points at this end".
+           These checks are O(1) per start/end node since forward/backward
+           adjacency lists are already built. */
+    startIds.forEach(id => {
+        if ((forward.get(id) ?? []).length === 0) {
+            errors.push({
+                rule: "START_EVENT_NO_OUTGOING",
+                message: `Start event ${id} has no outgoing sequence flow`,
+                node: id
+            });
+        }
+    });
+    endIds.forEach(id => {
+        if ((backward.get(id) ?? []).length === 0) {
+            errors.push({
+                rule: "END_EVENT_NO_INCOMING",
+                message: `End event ${id} has no incoming sequence flow`,
+                node: id
+            });
+        }
+    });
+
     controlFlowNodes.forEach(node => {
         if (node.type !== "boundaryEvent" && !reachableFromStart.has(node.id)) {
             errors.push({

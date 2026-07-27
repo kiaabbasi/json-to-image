@@ -8,6 +8,10 @@ The service builds BPMN 2.0 XML from your JSON, lays it out, renders it in a
 real headless Chromium instance using [bpmn-js](https://bpmn.io) (the same
 renderer bpmn.io itself uses), and returns the resulting image.
 
+The pipeline is split into three stages — **validate → build XML → render**
+— and each HTTP endpoint only runs the stages it actually needs (see
+[API Endpoints](#api-endpoints) below).
+
 ---
 
 ## Requirements
@@ -95,9 +99,35 @@ Simple liveness/readiness check.
 
 ---
 
+### `POST /validate`
+
+Validates a JSON process model **only** — no XML generation, no browser
+involved at all. Cheapest of the three endpoints; use this when you just
+want to check a model before doing anything with it (e.g. live validation
+in an editor UI).
+
+**Body:** JSON process model (`application/json`), same shape as `/convert`.
+
+**Success `200`:**
+```json
+{ "valid": true }
+```
+
+**Failure `400`:**
+```json
+{
+  "valid": false,
+  "errors": [
+    { "rule": "MISSING_START_EVENT", "message": "Start event is required", "path": "nodes" }
+  ]
+}
+```
+
+---
+
 ### `POST /convert`
 
-Converts a JSON process model into an image.
+Validates, builds XML, and renders a JSON process model into an image.
 
 **Query parameters:**
 
@@ -161,6 +191,10 @@ elements fall inside — or, for connectors, pass through — that rectangle.
 Useful for "select a region on the canvas → get back just those elements"
 workflows.
 
+> This endpoint only needs the intermediate BPMN XML (for shape/edge
+> geometry) — it never renders an actual image, so it skips the
+> Puppeteer/Chromium step entirely and stays fast even under load.
+
 **Query parameters:**
 
 | Param | Required | Format | Description |
@@ -193,10 +227,31 @@ curl -X POST "http://localhost:4000/find?startPoint=100,100&endPoint=500,400" \
 
 ## Model Validation
 
-Both `/convert` and `/find` validate the JSON model before rendering.
-Common validation rules include: exactly one pool, at least one lane, every
-node referencing a real lane, every flow (sequence/message/data
-association) referencing real node ids, no duplicate node/flow ids, and no
-duplicate flows sharing the same source/target. Validation failures return
-`400` with a structured `errors` array (see `/convert` above) describing
-exactly what's wrong.
+`/validate`, `/convert`, and `/find` all validate the JSON model before
+doing anything else — `/validate` stops there, `/convert` and `/find` go on
+to build XML (and, for `/convert`, render an image) only if validation
+passes.
+
+Validation rules fall into two groups:
+
+**Structural rules** — exactly one pool, at least one lane, every node
+referencing a real lane and an allowed node type, every flow
+(sequence/message/data association) referencing real node ids, no
+duplicate node/flow ids, and no duplicate flows sharing the same
+source/target.
+
+**Flow-reachability rules** — run over the `sequenceFlows` graph only
+(`dataAssociations`/`messageFlows` aren't control flow):
+
+| Rule | Meaning |
+|---|---|
+| `UNREACHABLE_FROM_START` | Node can't be reached by following sequence flows forward from any start event. |
+| `CANNOT_REACH_END` | Node can't reach any end event by following sequence flows forward. |
+| `START_EVENT_NO_OUTGOING` | A start event has no outgoing sequence flow — it's a dead end. |
+| `END_EVENT_NO_INCOMING` | An end event has no incoming sequence flow — nothing can ever reach it. |
+
+(`boundaryEvent` nodes are exempt from `UNREACHABLE_FROM_START`, since they
+attach to an activity's boundary rather than via an incoming sequence flow.)
+
+Validation failures return `400` with a structured `errors` array (see
+`/convert` above) describing exactly what's wrong.
