@@ -2,13 +2,10 @@
 
 const express = require('express');
 const browserManager = require('./browserManager');
-const { renderXmlToSvg, BpmnRenderError } = require('./render');
-const { jsonModelToXml, ValidationError } = require('./pipeline');
+const { BpmnRenderError } = require('./render');
+const { validateJson, createXmlFromJson, createSvgFromJson, ValidationError } = require('./pipeline');
 const { DOMParser } = require('@xmldom/xmldom');
 
-
-//jpeg convertor
-const sharp = require('sharp');
 const { extractSelectedElements } = require('../utils');
 
 const app = express();
@@ -36,92 +33,89 @@ function handleError(res, err) {
   return res.status(status).json({ error: err.message || 'Internal server error.' });
 }
 
+function requireJsonBody(req, res) {
+  const parsed = req.body;
+  if (!parsed || typeof parsed !== 'object') {
+    res.status(400).json({ error: 'Request body must be a JSON object.' });
+    return null;
+  }
+  return parsed;
+}
+
+/**
+ * POST /validate
+ * body: JSON BPMN model
+ * returns: 200 { valid: true } on success, or 400 { valid: false, errors }
+ * on failure — never throws for validation failures, since "invalid" is
+ * an expected, well-formed response here, not a server error.
+ *
+ * Only calls validateJson — no XML generation, no browser/Puppeteer
+ * involvement at all, so this stays cheap even for a large model.
+ */
+app.post('/validate', (req, res) => {
+  const parsed = requireJsonBody(req, res);
+  if (!parsed) return;
+
+  try {
+    validateJson(parsed);
+    return res.json({ valid: true });
+  } catch (err) {
+    if (err instanceof ValidationError) {
+      return res.status(400).json({ valid: false, errors: err.errors });
+    }
+    return handleError(res, err);
+  }
+});
+
 /**
  * POST /convert
  * body: JSON BPMN model (same shape your frontend currently parses with
  *       JSON.parse(jsonText) before calling jsonToBpmnXml)
- * returns: 200, Content-Type: image/svg+xml, raw SVG markup
+ * returns: 200, Content-Type: image/svg+xml or image/jpeg, raw image bytes
  *
  * On failure, returns JSON: { error: string, errors?: object[] }
  */
 app.post('/convert', async (req, res) => {
-  const parsed = req.body;
-  const format = (req.query.format || 'svg').toLowerCase();
-  
-  if (!['svg', 'jpeg', 'jpg'].includes(format)) {
-    return res.status(400).json({
-      error: 'format must be one of: svg, jpeg'
-    });
-  }
+  const parsed = requireJsonBody(req, res);
+  if (!parsed) return;
 
-  if (!parsed || typeof parsed !== 'object') {
-    return res.status(400).json({
-      error: 'Request body must be a JSON object.'
-    });
+  const format = (req.query.format || 'svg').toLowerCase();
+  if (!['svg', 'jpeg', 'jpg'].includes(format)) {
+    return res.status(400).json({ error: 'format must be one of: svg, jpeg' });
   }
 
   try {
-    const finalXml = await jsonModelToXml(parsed);
-    const { svg, warnings } = await renderXmlToSvg(finalXml);
+    const { buffer, contentType, warnings } = await createSvgFromJson(parsed, { format });
 
     if (warnings.length) {
       console.warn('[render] warnings:', warnings);
     }
 
-    if (format === 'svg') {
-      res.type('image/svg+xml');
-      return res.send(svg);
-    }
-
-    const jpegBuffer = await sharp(Buffer.from(svg))
-      .flatten({ background: '#ffffff' })
-      .jpeg({ quality: 100 })
-      .toBuffer();
-
-    res.type('image/jpeg');
-    return res.send(jpegBuffer);
-
+    res.type(contentType);
+    return res.send(buffer);
   } catch (err) {
     return handleError(res, err);
   }
 });
+
 app.get('/health', (req, res) => {
   res.json({ ok: true, browserConnected: Boolean(browserManager.browser) });
 });
 
-let server;
-
-async function start() {
-  // Warm the browser up at boot, not on the first request, so the first
-  // real conversion isn't slow.
-  await browserManager.launch();
-
-  server = app.listen(PORT, HOST, () => {
-    console.log(`bpmn-svg-service listening on ${HOST}:${PORT}`);
-  });
-}
-
-async function shutdown(signal) {
-  console.log(`Received ${signal}, shutting down...`);
-  if (server) await new Promise((resolve) => server.close(resolve));
-  await browserManager.close();
-  process.exit(0);
-}
-
-process.on('SIGTERM', () => shutdown('SIGTERM'));
-process.on('SIGINT', () => shutdown('SIGINT'));
-
-start().catch((err) => {
-  console.error('Failed to start service:', err);
-  process.exit(1);
-});
-
+/**
+ * POST /find
+ * Only needs the XML to inspect shape/edge geometry — it never needs a
+ * rendered SVG at all, so this calls createXmlFromJson, not
+ * createSvgFromJson. That skips the Puppeteer/Chromium render step
+ * entirely for this endpoint, which is the "not optimized" part: the
+ * original code built a full XML pipeline correctly, but there's no
+ * reason for /find specifically to pay the SVG-render cost since it only
+ * reads <bpmndi:BPMNShape>/<bpmndi:BPMNEdge> geometry from the XML.
+ */
 app.post('/find', async (req, res) => {
   try {
-    const parsed = req.body;
-    if (!parsed || typeof parsed !== "object") {
-      return res.status(400).json({ error: "Request body must be a JSON object." });
-    }
+    const parsed = requireJsonBody(req, res);
+    if (!parsed) return;
 
     const { startPoint, endPoint } = req.query;
     if (typeof startPoint !== "string" || typeof endPoint !== "string") {
@@ -140,7 +134,7 @@ app.post('/find', async (req, res) => {
       return res.status(400).json({ error: "startPoint and endPoint must be in 'x,y' numeric format." });
     }
 
-    const finalXml = await jsonModelToXml(parsed);
+    const finalXml = await createXmlFromJson(parsed);
     const parser = new DOMParser();
     const xmlDoc = parser.parseFromString(finalXml, "text/xml");
 
@@ -198,5 +192,31 @@ app.post('/find', async (req, res) => {
   }
 });
 
+let server;
+
+async function start() {
+  // Warm the browser up at boot, not on the first request, so the first
+  // real conversion isn't slow.
+  await browserManager.launch();
+
+  server = app.listen(PORT, HOST, () => {
+    console.log(`bpmn-svg-service listening on ${HOST}:${PORT}`);
+  });
+}
+
+async function shutdown(signal) {
+  console.log(`Received ${signal}, shutting down...`);
+  if (server) await new Promise((resolve) => server.close(resolve));
+  await browserManager.close();
+  process.exit(0);
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+
+start().catch((err) => {
+  console.error('Failed to start service:', err);
+  process.exit(1);
+});
 
 module.exports = app;
