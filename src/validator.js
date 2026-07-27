@@ -271,7 +271,7 @@ function validateBpmnJson(model) {
     /* 6c. No two flows of the same kind with the same source+target. */
     const pairSeen = new Map(); // key: `${kind}:${source}->${target}` -> flow id
     allFlows.forEach(flow => {
-        const key = `${flow._kind}:${flow.source}->${flow.target}`;
+        const key = `${flow.source}->${flow.target}`;
         if (pairSeen.has(key)) {
             errors.push({
                 rule: "DUPLICATE_FLOW_EDGE",
